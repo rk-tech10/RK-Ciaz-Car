@@ -68,6 +68,7 @@ class MainActivity : Activity(), LocationListener {
         speed = findViewById(R.id.speed)
         if (b == null) welcome()
         click(R.id.title) { if (!hasAccess()) system(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS) }
+        findViewById<View>(R.id.title).setOnLongClickListener { pick("player"); true }
         click(R.id.prev) { key(KeyEvent.KEYCODE_MEDIA_PREVIOUS) }
         click(R.id.play) { key(KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE) }
         click(R.id.next) { key(KeyEvent.KEYCODE_MEDIA_NEXT) }
@@ -226,6 +227,7 @@ class MainActivity : Activity(), LocationListener {
 
     private fun startGps() {
         speed.locked = false; speed.speed = 0f; speed.invalidate()
+        findViewById<SceneView>(R.id.scene).kmh = 0f
         if (hasGps() && lm.allProviders.contains(LocationManager.GPS_PROVIDER))
             lm.requestLocationUpdates(LocationManager.GPS_PROVIDER, 1000L, 0f, this)
     }
@@ -236,6 +238,7 @@ class MainActivity : Activity(), LocationListener {
         val v = l.speed * if (speed.unit == "mph") 2.23694f else 3.6f
         speed.speed = if (v < 2f) 0f else v
         speed.locked = true; speed.invalidate()
+        findViewById<SceneView>(R.id.scene).kmh = if (l.speed < 0.6f) 0f else l.speed * 3.6f
         lastFix = l
         val limit = prefs.getString("limit", "0")!!.toInt()
         val over = limit > 0 && l.speed * 3.6f > limit
@@ -262,17 +265,36 @@ class MainActivity : Activity(), LocationListener {
 
     private fun showTrack() {
         val m = media?.metadata
-        text(R.id.title, m?.getString(MediaMetadata.METADATA_KEY_TITLE) ?: if (hasAccess()) "No track. Start a music app" else "Tap here to allow music & WhatsApp")
+        text(R.id.title, m?.getString(MediaMetadata.METADATA_KEY_TITLE) ?: if (hasAccess()) "Hold here to pick your music app" else "Tap here to allow music & WhatsApp")
         text(R.id.artist, m?.getString(MediaMetadata.METADATA_KEY_ARTIST) ?: "")
         findViewById<ImageView>(R.id.art).setImageBitmap(
             m?.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART) ?: m?.getBitmap(MediaMetadata.METADATA_KEY_ART))
     }
 
     private fun key(code: Int) {
+        val audio = getSystemService(AUDIO_SERVICE) as AudioManager
+        val chosen = prefs.getString("player", null)?.substringBefore('/')
+        val live = media?.takeIf {
+            it.playbackState?.state == PlaybackState.STATE_PLAYING ||
+                (!audio.isMusicActive && (chosen == null || it.packageName == chosen))
+        }
+        if (live == null && chosen != null && !audio.isMusicActive && code == KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE) {
+            startPlayer(chosen)
+            return
+        }
         for (a in intArrayOf(KeyEvent.ACTION_DOWN, KeyEvent.ACTION_UP)) {
             val e = KeyEvent(a, code)
-            media?.dispatchMediaButtonEvent(e) ?: (getSystemService(AUDIO_SERVICE) as AudioManager).dispatchMediaKeyEvent(e)
+            live?.dispatchMediaButtonEvent(e) ?: audio.dispatchMediaKeyEvent(e)
         }
+    }
+
+    private fun startPlayer(pkg: String) {
+        open(prefs.getString("player", pkg)!!)
+        speed.postDelayed({
+            for (a in intArrayOf(KeyEvent.ACTION_DOWN, KeyEvent.ACTION_UP)) sendBroadcast(
+                Intent(Intent.ACTION_MEDIA_BUTTON).setPackage(pkg)
+                    .putExtra(Intent.EXTRA_KEY_EVENT, KeyEvent(a, KeyEvent.KEYCODE_MEDIA_PLAY)))
+        }, 3000)
     }
 
     override fun onKeyDown(code: Int, e: KeyEvent): Boolean = when (code) {
@@ -296,7 +318,15 @@ class MainActivity : Activity(), LocationListener {
         speed.fg = fg; speed.accent = accent
         speed.gauge = neon("gauge") ?: 0
         speed.numColor = neon("digits") ?: 0
+        speed.style = prefs.getString("meter", "Digital")!!
         speed.invalidate()
+        findViewById<SceneView>(R.id.scene).let {
+            it.scene = prefs.getString("scene", "Hills")!!
+            it.car = prefs.getString("car", "Sedan")!!
+            it.paintColor = neon("carc") ?: Color.parseColor("#E53935")
+            it.night = dark
+            it.invalidate()
+        }
         speed.max = prefs.getString("max", "220")!!.toInt()
         speed.unit = prefs.getString("unit", "km/h")!!
         findViewById<AnalogClockView>(R.id.analog).also { it.fg = fg; it.accent = accent; it.invalidate() }
@@ -411,7 +441,7 @@ class MainActivity : Activity(), LocationListener {
     private fun settings() {
         val items = arrayOf("Theme", "Accent colour", "Speed unit", "Clock style", "12h / 24h",
             "Badge text (blank hides)", "Android Auto app", "Enable media access", "Set as Home app", "Reset")
-        AlertDialog.Builder(this).setTitle("Settings").setItems(items) { _, i ->
+        menu("Settings", items.toList()) { i ->
             when (i) {
                 0 -> choose("mode", listOf("Dark", "Light", "Auto"))
                 1 -> colorPicker("Accent colour", "hex") { put("hex", ""); choose("accent", accents.keys.toList()) }
@@ -431,7 +461,7 @@ class MainActivity : Activity(), LocationListener {
     }
 
     internal fun choose(k: String, v: List<String>) {
-        AlertDialog.Builder(this).setItems(v.toTypedArray()) { _, i -> put(k, v[i]) }.show()
+        menu("Choose", v.toTypedArray().toList()) { i -> put(k, v[i]) }.show()
     }
 
     override fun onActivityResult(req: Int, res: Int, data: Intent?) {
@@ -451,8 +481,7 @@ class MainActivity : Activity(), LocationListener {
 
     private fun pick(k: String) {
         val apps = launchers().sortedBy { it.first.lowercase() }
-        AlertDialog.Builder(this).setTitle("Choose app")
-            .setItems(apps.map { it.first }.toTypedArray()) { _, i -> put(k, apps[i].second) }.show()
+        menu("Choose app", apps.map { it.first }.toTypedArray().toList()) { i -> put(k, apps[i].second) }.show()
     }
 
     private fun label(p: String) = try {

@@ -27,7 +27,12 @@ class SpeedometerView(c: Context, a: AttributeSet?) : View(c, a) {
     private val p = Paint(Paint.ANTI_ALIAS_FLAG)
     private val digits = Typeface.createFromAsset(c.assets, "fonts/rajdhani.ttf")
 
+    var style = "Digital"
+    private val box = RectF()
+
     override fun onDraw(cv: Canvas) {
+        p.style = Paint.Style.FILL; p.shader = null; p.alpha = 255; p.strokeCap = Paint.Cap.ROUND
+        if (style != "Digital") { gaugeDraw(cv); return }
         val x = width / 2f
         val kmh = if (unit == "mph") shown * 1.609f else shown
         val num = if (numColor != 0) numColor else if (kmh < 60) Color.rgb(0, 255, 170)
@@ -60,6 +65,57 @@ class SpeedometerView(c: Context, a: AttributeSet?) : View(c, a) {
         p.color = if (locked) Color.rgb(40, 220, 120) else Color.GRAY
         p.textSize = size * 0.13f
         cv.drawText(if (locked) "● GPS" else "○ SEARCHING GPS", x, kotlin.math.max(height * 0.1f, p.textSize), p)
+    }
+
+    private fun gaugeDraw(cv: Canvas) {
+        val x = width / 2f; val y = height / 2f; val r = min(x, y) * 0.91f
+        box.set(x - r * 0.89f, y - r * 0.89f, x + r * 0.89f, y + r * 0.89f)
+        val sweep = 270f * (shown / max).coerceIn(0f, 1f)
+        p.style = Paint.Style.STROKE; p.strokeCap = Paint.Cap.ROUND
+        p.strokeWidth = r * 0.15f; p.color = fg; p.alpha = 40
+        cv.drawArc(box, 135f, 270f, false, p)
+        p.alpha = 255
+        val ring = if (gauge == 0) accent else gauge
+        p.color = ring
+        for ((w, al) in listOf(0.14f to 25, 0.07f to 60, 0.015f to 255)) {
+            p.strokeWidth = r * w; p.alpha = al
+            cv.drawCircle(x, y, r * 1.08f, p)
+        }
+        if (gauge == 0) p.shader = SweepGradient(x, y, intArrayOf(Color.rgb(0, 230, 150), accent, Color.rgb(255, 190, 0),
+            Color.rgb(255, 40, 80)), floatArrayOf(0f, 0.25f, 0.5f, 0.75f)).apply {
+            setLocalMatrix(Matrix().apply { setRotate(130f, x, y) })
+        }
+        for ((w, al) in listOf(0.24f to 40, 0.19f to 90, 0.15f to 255)) {
+            p.strokeWidth = r * w; p.alpha = al
+            cv.drawArc(box, 135f, sweep, false, p)
+        }
+        p.shader = null
+        p.color = fg; p.alpha = 90; p.strokeWidth = 2f
+        for (i in 0..44) {
+            val q = Math.toRadians(135.0 + i * 270.0 / 44)
+            val c = cos(q).toFloat(); val n = sin(q).toFloat()
+            cv.drawLine(x + r * 0.84f * c, y + r * 0.84f * n, x + r * 0.89f * c, y + r * 0.89f * n, p)
+        }
+        p.color = accent; p.alpha = 255
+        val t = Math.toRadians(135.0 + sweep)
+        p.strokeWidth = r * 0.06f
+        cv.drawLine(x + (r * 0.55f) * cos(t).toFloat(), y + (r * 0.55f) * sin(t).toFloat(),
+            x + (r * 0.88f) * cos(t).toFloat(), y + (r * 0.88f) * sin(t).toFloat(), p)
+        p.style = Paint.Style.FILL; p.textAlign = Paint.Align.CENTER; p.typeface = null
+        p.color = fg; p.textSize = r * 0.11f; p.isFakeBoldText = true
+        for (v in 0..max step 20) {
+            val q = Math.toRadians(135.0 + 270.0 * v / max)
+            cv.drawText("$v", x + r * 0.68f * cos(q).toFloat(), y + r * 0.68f * sin(q).toFloat(), p)
+        }
+        val kmh = if (unit == "mph") shown * 1.609f else shown
+        val num = if (numColor != 0) numColor else if (kmh < 60) Color.rgb(0, 230, 150)
+            else if (kmh < 100) Color.rgb(255, 190, 0) else Color.rgb(255, 40, 80)
+        p.color = num; p.typeface = digits; p.textSize = r * 0.48f; p.isFakeBoldText = true; p.setShadowLayer(24f, 0f, 0f, num)
+        if (style == "Both") cv.drawText("${shown.roundToInt()}", x, y + r * 0.12f, p)
+        p.color = fg
+        p.clearShadowLayer(); p.typeface = null; p.textSize = r * 0.13f; cv.drawText(unit, x, y + r * 0.34f, p)
+        p.color = if (locked) Color.rgb(40, 200, 110) else Color.GRAY
+        cv.drawText(if (locked) "● GPS" else "○ GPS", x, y + r * 0.78f, p)
     }
 }
 

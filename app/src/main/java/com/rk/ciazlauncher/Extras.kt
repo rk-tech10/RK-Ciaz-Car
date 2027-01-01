@@ -23,15 +23,18 @@ val THEMES = linkedMapOf(
     "Midnight" to arrayOf("#000000", "#0A0D14", "#151C2B"),
     "Carbon Red" to arrayOf("#0E0A0B", "#1C1315", "#322024"),
     "Ocean" to arrayOf("#06121C", "#0C2233", "#143750"),
-    "Forest" to arrayOf("#08120D", "#11231A", "#1B3828"))
+    "Forest" to arrayOf("#08120D", "#11231A", "#1B3828"),
+    "Royal Purple" to arrayOf("#000000", "#1D1035", "#35205E"), "Sunset" to arrayOf("#000000", "#2E1420", "#5A2732"),
+    "Teal" to arrayOf("#000000", "#062B2B", "#0E4D4A"), "Gold" to arrayOf("#000000", "#2A2208", "#4D3F0F"),
+    "Rose" to arrayOf("#000000", "#2F0F22", "#561C3F"), "Steel" to arrayOf("#000000", "#1E252D", "#37434F"))
 
 val NEON = linkedMapOf("Neon Blue" to 0xFF00B7FF.toInt(), "Neon Pink" to 0xFFFF2D95.toInt(),
     "Neon Green" to 0xFF39FF14.toInt(), "Purple" to 0xFFB14CFF.toInt(), "Amber" to 0xFFFFB300.toInt(),
     "Red" to 0xFFFF1744.toInt(), "White" to 0xFFFFFFFF.toInt())
 
 fun MainActivity.speedoMenu() {
-    val items = arrayOf("Unit label colour", "Live speed colour", "Shortcut icons", "Welcome seconds", "Welcome voice", "Floating Home button", "Your name", "Name colour")
-    AlertDialog.Builder(this).setTitle("Speedometer, icons & Home").setItems(items) { _, i ->
+    val items = arrayOf("Unit label colour", "Live speed colour", "Shortcut icons", "Welcome seconds", "Welcome voice", "Floating Home button", "Your name", "Name colour", "Speedometer type", "Road scenery", "Car type", "Car colour")
+    menu("Speedometer, icons & Home", items.toList()) { i ->
         when (i) {
             0 -> pickNeon("gauge", "Match accent")
             1 -> pickNeon("digits", "By speed")
@@ -40,6 +43,10 @@ fun MainActivity.speedoMenu() {
             4 -> choose("voice", listOf("On", "Off"))
             6 -> ask("Name on home screen", listOf("Name"), listOf(prefs.getString("name", "RAJNISH")!!)) { put("name", it[0]) }
             7 -> pickNeon("namec", "Rainbow")
+            8 -> choose("meter", listOf("Digital", "Analog", "Both"))
+            9 -> choose("scene", listOf("Hills", "Seaside", "City"))
+            10 -> choose("car", listOf("Sedan", "SUV", "Hatchback"))
+            11 -> colorPicker("Car colour", "carc", null)
             else -> {
                 val on = !prefs.getBoolean("bubble", false)
                 prefs.edit().putBoolean("bubble", on).apply()
@@ -60,7 +67,7 @@ fun MainActivity.neon(key: String): Int? {
 
 fun MainActivity.pickNeon(key: String, first: String) {
     val names = listOf(first, "Pick with slider") + NEON.keys
-    AlertDialog.Builder(this).setItems(names.toTypedArray()) { _, i ->
+    menu("Choose", names.toTypedArray().toList()) { i ->
         if (i == 1) colorPicker("Pick colour", key, null) else put(key, names[i])
     }.show()
 }
@@ -93,6 +100,19 @@ fun MainActivity.colorPicker(title: String, key: String, preset: (() -> Unit)?) 
         .setNegativeButton("Cancel", null)
     if (preset != null) dialog.setNeutralButton("Presets") { _, _ -> preset() }
     dialog.show()
+}
+
+fun MainActivity.menu(title: String, items: List<String>, pick: (Int) -> Unit): AlertDialog.Builder {
+    val colors = intArrayOf(0xFF4FC3F7.toInt(), 0xFFFF80AB.toInt(), 0xFF69F0AE.toInt(), 0xFFFFD54F.toInt(), 0xFFB388FF.toInt())
+    val font = Typeface.createFromAsset(assets, "fonts/rajdhani.ttf")
+    val list = object : android.widget.ArrayAdapter<String>(this, android.R.layout.simple_list_item_1, items) {
+        override fun getView(i: Int, v: android.view.View?, g: android.view.ViewGroup): android.view.View =
+            (super.getView(i, v, g) as TextView).apply {
+                setTextColor(colors[i % colors.size]); textSize = 24f; setTypeface(font, Typeface.BOLD)
+            }
+    }
+    return AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert).setTitle(title)
+        .setAdapter(list) { _, i -> pick(i) }
 }
 
 val REMINDERS = listOf("Insurance", "PUC", "Service")
@@ -157,7 +177,7 @@ fun MainActivity.extras() {
     val items = arrayOf("Colour theme", "Custom accent colour", "Welcome text", "Upload car logo", "Remove logo",
         "Overspeed alert", "Insurance / PUC / Service dates", "Trip fuel cost", "Save parking spot",
         "Find my car", "Emergency numbers")
-    AlertDialog.Builder(this).setTitle("Style & car tools").setItems(items) { _, i ->
+    menu("Style & car tools", items.toList()) { i ->
         when (i) {
             0 -> choose("palette", THEMES.keys.toList())
             1 -> colorPicker("Accent colour", "hex") { put("hex", "") }
