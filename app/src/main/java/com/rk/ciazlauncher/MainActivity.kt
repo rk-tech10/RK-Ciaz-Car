@@ -325,6 +325,8 @@ class MainActivity : Activity(), LocationListener {
             it.car = prefs.getString("car", "Sedan")!!
             it.paintColor = neon("carc") ?: Color.parseColor("#E53935")
             it.night = dark
+            it.backAlpha = prefs.getString("backa", "60")!!.toInt() * 255 / 100
+            it.sky = neon("sky") ?: 0
             it.invalidate()
         }
         speed.max = prefs.getString("max", "220")!!.toInt()

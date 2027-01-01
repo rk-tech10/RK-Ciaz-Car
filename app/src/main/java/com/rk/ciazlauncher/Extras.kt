@@ -33,7 +33,7 @@ val NEON = linkedMapOf("Neon Blue" to 0xFF00B7FF.toInt(), "Neon Pink" to 0xFFFF2
     "Red" to 0xFFFF1744.toInt(), "White" to 0xFFFFFFFF.toInt())
 
 fun MainActivity.speedoMenu() {
-    val items = arrayOf("Unit label colour", "Live speed colour", "Shortcut icons", "Welcome seconds", "Welcome voice", "Floating Home button", "Your name", "Name colour", "Speedometer type", "Road scenery", "Car type", "Car colour")
+    val items = arrayOf("Unit label colour", "Live speed colour", "Shortcut icons", "Welcome seconds", "Welcome voice", "Floating Home button", "Your name", "Name colour", "Speedometer type", "Road scenery", "Car type", "Car colour", "Background visibility %", "Sky colour")
     menu("Speedometer, icons & Home", items.toList()) { i ->
         when (i) {
             0 -> pickNeon("gauge", "Match accent")
@@ -47,6 +47,8 @@ fun MainActivity.speedoMenu() {
             9 -> choose("scene", listOf("Hills", "Seaside", "City"))
             10 -> choose("car", listOf("Sedan", "SUV", "Hatchback"))
             11 -> colorPicker("Car colour", "carc", null)
+            12 -> choose("backa", listOf("0", "25", "60", "100"))
+            13 -> pickNeon("sky", "Auto")
             else -> {
                 val on = !prefs.getBoolean("bubble", false)
                 prefs.edit().putBoolean("bubble", on).apply()

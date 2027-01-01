@@ -2,7 +2,7 @@ plugins { id 'com.android.application'; id 'org.jetbrains.kotlin.android' }
 android {
     namespace 'com.rk.ciazlauncher'
     compileSdk 33
-    defaultConfig { applicationId 'com.rk.ciazlauncher'; minSdk 24; targetSdk 33; versionCode 12; versionName '4.1' }
+    defaultConfig { applicationId 'com.rk.ciazlauncher'; minSdk 24; targetSdk 33; versionCode 13; versionName '4.2' }
     signingConfigs {
         debug { storeFile file('ciaz.p12'); storeType 'pkcs12'; storePassword 'ciazlauncher'; keyAlias 'ciaz'; keyPassword 'ciazlauncher' }
     }
