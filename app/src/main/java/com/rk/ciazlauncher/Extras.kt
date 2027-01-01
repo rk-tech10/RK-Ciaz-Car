@@ -1,6 +1,14 @@
 package com.rk.ciazlauncher
 
 import android.app.AlertDialog
+import android.app.Dialog
+import android.graphics.Typeface
+import android.graphics.drawable.ColorDrawable
+import android.graphics.drawable.GradientDrawable
+import android.speech.tts.TextToSpeech
+import android.view.Gravity
+import android.view.Window
+import android.widget.TextView
 import android.content.Intent
 import android.net.Uri
 import android.text.InputType
@@ -12,7 +20,7 @@ import java.util.*
 
 // name -> background, card, button (dark mode)
 val THEMES = linkedMapOf(
-    "Midnight" to arrayOf("#0D0F12", "#171A20", "#252A33"),
+    "Midnight" to arrayOf("#000000", "#0A0D14", "#151C2B"),
     "Carbon Red" to arrayOf("#0E0A0B", "#1C1315", "#322024"),
     "Ocean" to arrayOf("#06121C", "#0C2233", "#143750"),
     "Forest" to arrayOf("#08120D", "#11231A", "#1B3828"))
@@ -22,12 +30,16 @@ val NEON = linkedMapOf("Neon Blue" to 0xFF00B7FF.toInt(), "Neon Pink" to 0xFFFF2
     "Red" to 0xFFFF1744.toInt(), "White" to 0xFFFFFFFF.toInt())
 
 fun MainActivity.speedoMenu() {
-    val items = arrayOf("Gauge colour", "Live speed colour", "Shortcut icons", "Floating Home button")
+    val items = arrayOf("Unit label colour", "Live speed colour", "Shortcut icons", "Welcome seconds", "Welcome voice", "Floating Home button", "Your name", "Name colour")
     AlertDialog.Builder(this).setTitle("Speedometer, icons & Home").setItems(items) { _, i ->
         when (i) {
-            0 -> choose("gauge", listOf("Rainbow") + NEON.keys)
-            1 -> choose("digits", listOf("By speed") + NEON.keys)
+            0 -> pickNeon("gauge", "Match accent")
+            1 -> pickNeon("digits", "By speed")
             2 -> choose("icons", listOf("Colour set", "App's own"))
+            3 -> choose("secs", listOf("5", "8", "10", "15"))
+            4 -> choose("voice", listOf("On", "Off"))
+            6 -> ask("Name on home screen", listOf("Name"), listOf(prefs.getString("name", "RAJNISH")!!)) { put("name", it[0]) }
+            7 -> pickNeon("namec", "Rainbow")
             else -> {
                 val on = !prefs.getBoolean("bubble", false)
                 prefs.edit().putBoolean("bubble", on).apply()
@@ -41,6 +53,48 @@ fun MainActivity.speedoMenu() {
     }.show()
 }
 
+fun MainActivity.neon(key: String): Int? {
+    val v = prefs.getString(key, "")!!
+    return if (v.startsWith("#")) android.graphics.Color.parseColor(v) else NEON[v]
+}
+
+fun MainActivity.pickNeon(key: String, first: String) {
+    val names = listOf(first, "Pick with slider") + NEON.keys
+    AlertDialog.Builder(this).setItems(names.toTypedArray()) { _, i ->
+        if (i == 1) colorPicker("Pick colour", key, null) else put(key, names[i])
+    }.show()
+}
+
+fun MainActivity.colorPicker(title: String, key: String, preset: (() -> Unit)?) {
+    val hsv = floatArrayOf(210f, 1f, 1f)
+    val saved = prefs.getString(key, "")!!
+    if (saved.startsWith("#")) android.graphics.Color.colorToHSV(android.graphics.Color.parseColor(saved), hsv)
+    val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(32, 16, 32, 16) }
+    val swatch = android.view.View(this)
+    box.addView(swatch, -1, 90)
+    fun show() = swatch.setBackgroundColor(android.graphics.Color.HSVToColor(hsv))
+    listOf("Colour", "Strength", "Brightness").forEachIndexed { i, name ->
+        val max = if (i == 0) 360f else 1f
+        box.addView(TextView(this).apply { text = name })
+        box.addView(android.widget.SeekBar(this).apply {
+            this.max = 360
+            progress = (hsv[i] / max * 360).toInt()
+            setPadding(24, 20, 24, 20)
+            setOnSeekBarChangeListener(object : android.widget.SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(s: android.widget.SeekBar?, p: Int, user: Boolean) { hsv[i] = p / 360f * max; show() }
+                override fun onStartTrackingTouch(s: android.widget.SeekBar?) {}
+                override fun onStopTrackingTouch(s: android.widget.SeekBar?) {}
+            })
+        })
+    }
+    show()
+    val dialog = AlertDialog.Builder(this).setTitle(title).setView(android.widget.ScrollView(this).apply { addView(box) })
+        .setPositiveButton("OK") { _, _ -> put(key, "#%06X".format(0xFFFFFF and android.graphics.Color.HSVToColor(hsv))) }
+        .setNegativeButton("Cancel", null)
+    if (preset != null) dialog.setNeutralButton("Presets") { _, _ -> preset() }
+    dialog.show()
+}
+
 val REMINDERS = listOf("Insurance", "PUC", "Service")
 
 fun MainActivity.msg(s: String) = Toast.makeText(this, s, Toast.LENGTH_LONG).show()
@@ -48,7 +102,43 @@ fun MainActivity.msg(s: String) = Toast.makeText(this, s, Toast.LENGTH_LONG).sho
 fun MainActivity.welcome() {
     val h = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
     val g = if (h < 12) "Good morning" else if (h < 17) "Good afternoon" else "Good evening"
-    msg("$g! " + prefs.getString("welcome", "Welcome to your Ciaz. Drive safe."))
+    val text = prefs.getString("welcome", "")!!.ifEmpty { "Welcome to your Ciaz. Drive safe." }
+    val d = resources.displayMetrics.density
+    fun line(t: String, sp: Float, color: Int) = TextView(this).apply {
+        this.text = t; textSize = sp; gravity = Gravity.CENTER; setTextColor(color)
+        typeface = Typeface.createFromAsset(assets, "fonts/orbitron.ttf")
+        setShadowLayer(24f, 0f, 0f, color)
+    }
+    val card = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER
+        setPadding((32 * d).toInt(), (32 * d).toInt(), (32 * d).toInt(), (32 * d).toInt())
+        background = GradientDrawable(GradientDrawable.Orientation.TL_BR,
+            intArrayOf(0xFF12002F.toInt(), 0xFF6A11CB.toInt(), 0xFF0061FF.toInt(), 0xFFFF2D75.toInt())).apply {
+            cornerRadius = 32 * d; setStroke((3 * d).toInt(), 0xFF00E5FF.toInt())
+        }
+        addView(line(g.uppercase(), 40f, 0xFFFFD54F.toInt()))
+        addView(line("CIAZ", 68f, 0xFF00E5FF.toInt()))
+        addView(line(text, 24f, 0xFFFFFFFF.toInt()))
+    }
+    val dialog = Dialog(this)
+    dialog.requestWindowFeature(Window.FEATURE_NO_TITLE)
+    dialog.setContentView(card)
+    var tts: TextToSpeech? = null
+    if (prefs.getString("voice", "On") == "On") tts = TextToSpeech(applicationContext) { status ->
+        if (status == TextToSpeech.SUCCESS) tts?.let {
+            it.language = Locale("en", "IN")
+            it.speak("$g! $text", TextToSpeech.QUEUE_FLUSH, null, "welcome")
+        }
+    }
+    val close = Runnable { if (dialog.isShowing && !isDestroyed) dialog.dismiss() }
+    dialog.setOnDismissListener { card.removeCallbacks(close); tts?.shutdown() }
+    card.setOnClickListener { dialog.dismiss() }
+    dialog.show()
+    dialog.window?.setBackgroundDrawable(ColorDrawable(0))
+    dialog.window?.setLayout((resources.displayMetrics.widthPixels * 0.82f).toInt(), -2)
+    card.alpha = 0f; card.scaleX = 0.7f; card.scaleY = 0.7f
+    card.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(600).start()
+    card.postDelayed(close, prefs.getString("secs", "8")!!.toLong() * 1000)
 }
 
 fun MainActivity.ask(title: String, hints: List<String>, start: List<String>, done: (List<String>) -> Unit) {
@@ -70,9 +160,7 @@ fun MainActivity.extras() {
     AlertDialog.Builder(this).setTitle("Style & car tools").setItems(items) { _, i ->
         when (i) {
             0 -> choose("palette", THEMES.keys.toList())
-            1 -> ask("Accent colour", listOf("#RRGGBB (blank = preset)"), listOf(prefs.getString("hex", "")!!)) {
-                if (it[0].isEmpty() || it[0].matches(Regex("#[0-9a-fA-F]{6}"))) put("hex", it[0]) else msg("Use #RRGGBB")
-            }
+            1 -> colorPicker("Accent colour", "hex") { put("hex", "") }
             2 -> ask("Welcome text", listOf("Message"), listOf(prefs.getString("welcome", "")!!)) { put("welcome", it[0]) }
             3 -> try {
                 startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT)

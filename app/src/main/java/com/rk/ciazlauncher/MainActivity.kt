@@ -3,6 +3,10 @@ package com.rk.ciazlauncher
 import android.Manifest
 import android.app.Activity
 import android.app.AlertDialog
+import android.app.Notification
+import android.service.notification.StatusBarNotification
+import android.graphics.LinearGradient
+import android.graphics.Shader
 import android.content.*
 import android.content.pm.PackageManager
 import android.graphics.Color
@@ -26,7 +30,16 @@ import android.view.*
 import android.widget.*
 import java.util.Calendar
 
-class MediaListener : NotificationListenerService()
+class MediaListener : NotificationListenerService() {
+    companion object { var onMessage: ((String, String, String) -> Unit)? = null }
+    override fun onNotificationPosted(n: StatusBarNotification) {
+        if (!n.packageName.startsWith("com.whatsapp") || n.isOngoing ||
+            n.notification.flags and Notification.FLAG_GROUP_SUMMARY != 0) return
+        val x = n.notification.extras
+        onMessage?.invoke(n.packageName, x.getCharSequence("android.title")?.toString() ?: "",
+            x.getCharSequence("android.text")?.toString() ?: return)
+    }
+}
 
 class MainActivity : Activity(), LocationListener {
     internal val prefs by lazy { getSharedPreferences("cfg", MODE_PRIVATE) }
@@ -44,6 +57,7 @@ class MainActivity : Activity(), LocationListener {
 
     private val mediaCallback = object : MediaController.Callback() {
         override fun onMetadataChanged(m: MediaMetadata?) = showTrack()
+        override fun onPlaybackStateChanged(s: PlaybackState?) = showTrack()
         override fun onSessionDestroyed() = bind(null)
     }
     private val sessionListener = MediaSessionManager.OnActiveSessionsChangedListener { bind(it) }
@@ -53,6 +67,7 @@ class MainActivity : Activity(), LocationListener {
         setContentView(R.layout.main)
         speed = findViewById(R.id.speed)
         if (b == null) welcome()
+        click(R.id.title) { if (!hasAccess()) system(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS) }
         click(R.id.prev) { key(KeyEvent.KEYCODE_MEDIA_PREVIOUS) }
         click(R.id.play) { key(KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE) }
         click(R.id.next) { key(KeyEvent.KEYCODE_MEDIA_NEXT) }
@@ -63,8 +78,8 @@ class MainActivity : Activity(), LocationListener {
             if (p == null) pick("auto") else open(p)
         }
         listOf(R.id.s0, R.id.s1, R.id.s2, R.id.s3, R.id.s4, R.id.s5).forEachIndexed { i, id ->
-            click(id) { prefs.getString("s$i", null)?.let { open(it) } ?: pick("s$i") }
-            findViewById<View>(id).setOnLongClickListener { pick("s$i"); true }
+            click(id) { if (i == 4) trip() else prefs.getString("s$i", null)?.let { open(it) } ?: pick("s$i") }
+            if (i != 4) findViewById<View>(id).setOnLongClickListener { pick("s$i"); true }
         }
         if (!hasGps()) requestPermissions(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION,
             Manifest.permission.ACCESS_COARSE_LOCATION), 1)
@@ -72,13 +87,61 @@ class MainActivity : Activity(), LocationListener {
 
     private var bubble: View? = null
 
-    private fun findAuto(): String? = autoApps.firstOrNull { packageManager.getLaunchIntentForPackage(it) != null }
-        ?: packageManager.queryIntentActivities(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), 0)
-            .firstOrNull { r ->
-                val n = "${r.activityInfo.packageName} ${r.loadLabel(packageManager)}".lowercase()
-                r.activityInfo.packageName != packageName &&
-                    listOf("zlink", "android auto", "carlink", "tlink", "speedplay", "carplay").any { it in n }
-            }?.activityInfo?.packageName
+    private fun launchers() = packageManager.queryIntentActivities(
+        Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), 0)
+        .filter { it.activityInfo.packageName != packageName }
+        .map { it.loadLabel(packageManager).toString() to ComponentName(it.activityInfo.packageName, it.activityInfo.name).flattenToString() }
+
+    private fun findAuto(): String? {
+        val all = launchers().filter { a -> listOf("carplay", "apple").none { it in a.first.lowercase() } }
+        return (all.firstOrNull { "android auto" in it.first.lowercase() }
+            ?: all.firstOrNull { a -> autoApps.any { a.second.startsWith("$it/") } }
+            ?: all.firstOrNull { a -> listOf("zlink", "carlink", "tlink", "speedplay").any { it in a.second.lowercase() } })?.second
+    }
+
+    private var note: View? = null
+
+    private fun banner(pkg: String, who: String, what: String) {
+        val v = TextView(this).apply {
+            text = "WhatsApp · $who\n$what"; textSize = 22f; maxLines = 3
+            setTextColor(Color.WHITE); setPadding(32, 24, 32, 24)
+            background = grad(Color.parseColor("#075E54"), Color.parseColor("#25D366"), Color.WHITE)
+        }
+        (note?.parent as? ViewGroup)?.removeView(note)
+        note = v
+        val gone = Runnable { (v.parent as? ViewGroup)?.removeView(v) }
+        v.setOnClickListener { gone.run(); open(pkg) }
+        addContentView(v, FrameLayout.LayoutParams(-1, -2, Gravity.TOP))
+        v.postDelayed(gone, 8000)
+    }
+
+    private fun hasAccess() = Settings.Secure.getString(contentResolver, "enabled_notification_listeners")
+        ?.contains("$packageName/") == true
+
+    private fun trip() {
+        val on = prefs.getBoolean("t_on", false)
+        val km = prefs.getFloat("t_dist", 0f) / 1000
+        val min = prefs.getLong("t_time", 0) / 60000
+        val avg = if (min > 0) km * 60 / min else 0f
+        val kmpl = prefs.getString("kmpl", "")!!.toFloatOrNull()
+        val rate = prefs.getString("rate", "")!!.toFloatOrNull()
+        val cost = if (kmpl != null && kmpl > 0 && rate != null) "\nDiesel about ₹%.0f".format(km / kmpl * rate) else ""
+        AlertDialog.Builder(this).setTitle(if (on) "Trip running" else "Trip stopped")
+            .setMessage("Distance %.1f km\nMoving time %d min\nAverage %.0f km/h\nTop %.0f km/h".format(km, min, avg, prefs.getFloat("t_max", 0f)) + cost)
+            .setPositiveButton(if (on) "Stop" else "Start") { _, _ ->
+                if (!hasGps()) msg("Allow location first") else {
+                    prefs.edit().putBoolean("t_on", !on).apply(); tripService(); apply()
+                }
+            }
+            .setNeutralButton("Reset") { _, _ -> prefs.edit().remove("t_dist").remove("t_time").remove("t_max").apply(); apply() }
+            .setNegativeButton("Close", null).show()
+    }
+
+    private fun tripService() {
+        val i = Intent(this, TripService::class.java)
+        if (!prefs.getBoolean("t_on", false)) stopService(i)
+        else if (Build.VERSION.SDK_INT >= 26) startForegroundService(i) else startService(i)
+    }
 
     private fun showBubble() {
         if (bubble != null || !prefs.getBoolean("bubble", false) || !Settings.canDrawOverlays(this)) return
@@ -114,6 +177,8 @@ class MainActivity : Activity(), LocationListener {
         val res = when {
             has("maps", "navi", "waze", "mappls") -> R.drawable.ic_app_maps
             has("radio", "fm") -> R.drawable.ic_app_radio
+            has("equal", "dsp") -> R.drawable.ic_settings
+            has("setting") -> R.drawable.ic_app_gear
             has("video", "youtube", "player") && !has("music") -> R.drawable.ic_app_video
             has("music", "spotify", "audio", "gaana", "saavn", "wynk") -> R.drawable.ic_app_music
             has("bluetooth", ".bt") -> R.drawable.ic_app_wireless
@@ -122,14 +187,15 @@ class MainActivity : Activity(), LocationListener {
             has("chrome", "browser") -> R.drawable.ic_app_web
             else -> 0
         }
-        if (res != 0 && prefs.getString("icons", "Colour set") == "Colour set") return getDrawable(res)
-        return try { packageManager.getApplicationIcon(p) } catch (e: PackageManager.NameNotFoundException) { null }
+        if (res != 0 && prefs.getString("icons", "Colour set") == "Colour set") return getDrawable(res)!!.mutate()
+        return try { ComponentName.unflattenFromString(p)?.let { packageManager.getActivityIcon(it) } ?: packageManager.getApplicationIcon(p) } catch (e: PackageManager.NameNotFoundException) { null }
     }
 
     override fun onResume() {
         super.onResume()
         hideBubble()
-        apply(); startGps()
+        apply(); startGps(); if (hasGps()) tripService()
+        MediaListener.onMessage = ::banner
         try {
             val me = ComponentName(this, MediaListener::class.java)
             sessions.addOnActiveSessionsChangedListener(sessionListener, me)
@@ -139,6 +205,7 @@ class MainActivity : Activity(), LocationListener {
 
     override fun onPause() {
         showBubble()
+        MediaListener.onMessage = null
         lm.removeUpdates(this)
         sessions.removeOnActiveSessionsChangedListener(sessionListener)
         media?.unregisterCallback(mediaCallback); media = null
@@ -195,7 +262,7 @@ class MainActivity : Activity(), LocationListener {
 
     private fun showTrack() {
         val m = media?.metadata
-        text(R.id.title, m?.getString(MediaMetadata.METADATA_KEY_TITLE) ?: "No track")
+        text(R.id.title, m?.getString(MediaMetadata.METADATA_KEY_TITLE) ?: if (hasAccess()) "No track. Start a music app" else "Tap here to allow music & WhatsApp")
         text(R.id.artist, m?.getString(MediaMetadata.METADATA_KEY_ARTIST) ?: "")
         findViewById<ImageView>(R.id.art).setImageBitmap(
             m?.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART) ?: m?.getBitmap(MediaMetadata.METADATA_KEY_ART))
@@ -221,14 +288,15 @@ class MainActivity : Activity(), LocationListener {
 
     internal fun apply() {
         val dark = isDark()
-        val fg = Color.parseColor(if (dark) "#FFFFFF" else "#14171C")
+        val fg = Color.parseColor(if (dark) "#FFFFFF" else "#000000")
         val accent = Color.parseColor(prefs.getString("hex", "")!!.ifEmpty { accents[prefs.getString("accent", "Nexa Blue")] ?: "#2F7BFF" })
             .let { if (!dark && it == Color.WHITE) fg else it }
         tint = accent
         paint(findViewById(R.id.root), dark, fg)
         speed.fg = fg; speed.accent = accent
-        speed.gauge = NEON[prefs.getString("gauge", "")] ?: 0
-        speed.numColor = NEON[prefs.getString("digits", "")] ?: 0
+        speed.gauge = neon("gauge") ?: 0
+        speed.numColor = neon("digits") ?: 0
+        speed.invalidate()
         speed.max = prefs.getString("max", "220")!!.toInt()
         speed.unit = prefs.getString("unit", "km/h")!!
         findViewById<AnalogClockView>(R.id.analog).also { it.fg = fg; it.accent = accent; it.invalidate() }
@@ -274,11 +342,11 @@ class MainActivity : Activity(), LocationListener {
         (Color.blue(a) * (1 - t) + Color.blue(b) * t).toInt())
 
     private fun paint(v: View, dark: Boolean, fg: Int) {
-        if (v is TextView) { v.setTextColor(fg); v.typeface = rajdhani }
+        if (v is TextView) { v.setTextColor(fg); v.setTypeface(rajdhani, Typeface.BOLD) }
         val card = v.tag == "card"
         if (card || v is Button) {
-            val base = Color.parseColor(if (card) { if (dark) theme()[1] else "#FFFFFF" } else { if (dark) theme()[2] else "#E1E5EC" })
-            v.background = grad(base, mix(base, tint, if (card) 0.22f else 0.3f), mix(base, tint, 0.7f))
+            val base = Color.parseColor(if (card) { if (dark) theme()[1] else "#FFFFFF" } else { if (dark) theme()[2] else "#FFFFFF" })
+            v.background = grad(base, mix(base, tint, if (!dark || card) 0f else 0.15f), tint)
         }
         if (v is ViewGroup) for (i in 0 until v.childCount) paint(v.getChildAt(i), dark, fg)
     }
@@ -289,22 +357,23 @@ class MainActivity : Activity(), LocationListener {
         val d = getDrawable(res)!!.mutate()
         d.setTint(b.currentTextColor)
         d.setBounds(0, 0, size, size)
-        b.setCompoundDrawables(null, d, null, null)
+        if (label.isEmpty()) b.setCompoundDrawables(null, d, null, null) else if (dp > 30) b.setCompoundDrawables(null, d, null, null)
+        else b.setCompoundDrawables(d, null, null, null)
         b.text = label
-        b.setPadding(4, 4, 4, 4)
+        b.setPadding(12, 4, 12, 4)
     }
 
     private fun decorate(dark: Boolean) {
-        val bg = Color.parseColor(if (dark) theme()[0] else "#F2F4F7")
+        val bg = Color.parseColor(if (dark) theme()[0] else "#DCE3F0")
         findViewById<View>(R.id.root).background = GradientDrawable(GradientDrawable.Orientation.TL_BR,
-            intArrayOf(bg, mix(bg, tint, 0.25f), bg))
+            intArrayOf(if (dark) Color.BLACK else bg, if (dark) Color.BLACK else bg))
         listOf(R.id.s0, R.id.s1, R.id.s2, R.id.s3, R.id.s4, R.id.s5, R.id.auto).forEachIndexed { i, id ->
             val (a, b) = if (i < 6) tiles[i] else "#00B09B" to "#0061FF"
             findViewById<Button>(id).let {
                 it.background = grad(Color.parseColor(a), Color.parseColor(b), Color.argb(90, 255, 255, 255))
                 it.setTextColor(Color.WHITE)
                 val icon = if (i < 6) prefs.getString("s$i", null)?.let { p -> appIcon(p) } else null
-                val size = (48 * resources.displayMetrics.density).toInt()
+                val size = (64 * resources.displayMetrics.density).toInt()
                 if (prefs.getString("s$i", null) == null && i < 6) dress(id, R.drawable.ic_add, "Add app", 28)
                 else {
                 icon?.setBounds(0, 0, size, size)
@@ -312,36 +381,51 @@ class MainActivity : Activity(), LocationListener {
                 }
             }
         }
-        dress(R.id.auto, R.drawable.ic_car, "Android Auto", 36)
-        dress(R.id.prev, R.drawable.ic_prev, "Previous")
-        dress(R.id.play, R.drawable.ic_play, "Play / Pause")
-        dress(R.id.next, R.drawable.ic_next, "Next")
+        dress(R.id.auto, R.drawable.ic_car, "Android Auto", 56)
+        dress(R.id.prev, R.drawable.ic_prev, "", 40)
+        dress(R.id.play, R.drawable.ic_play, "", 40)
+        dress(R.id.next, R.drawable.ic_next, "", 40)
         dress(R.id.theme, R.drawable.ic_theme, if (dark) "Day mode" else "Night mode")
         dress(R.id.settings, R.drawable.ic_settings, "Settings")
-        listOf(R.id.time, R.id.badge, R.id.title, R.id.auto).forEach { findViewById<TextView>(it).typeface = orbitron }
+        dress(R.id.s4, R.drawable.ic_car, "Trip %.1f km".format(prefs.getFloat("t_dist", 0f) / 1000), 56)
+        findViewById<TextView>(R.id.s4).let { it.setTypeface(orbitron, Typeface.BOLD); it.textSize = 22f }
+        findViewById<Button>(R.id.sign).let { it.setTypeface(orbitron, Typeface.BOLD); it.textSize = 22f }
+        listOf(R.id.badge, R.id.title, R.id.auto).forEach { findViewById<TextView>(it).typeface = orbitron }
+        listOf(R.id.time, R.id.date, R.id.owner).forEach {
+            findViewById<TextView>(it).setTypeface(if (it == R.id.date) rajdhani else orbitron, Typeface.BOLD)
+        }
+        findViewById<TextView>(R.id.time).textSize = if (prefs.getString("clock", "Both") == "Digital") 52f else 34f
+        findViewById<TextView>(R.id.date).textSize = 20f
+        findViewById<TextView>(R.id.owner).let {
+            it.text = prefs.getString("name", "RAJNISH")
+            val c = neon("namec")
+            it.setTextColor(c ?: Color.WHITE)
+            it.paint.shader = if (c != null) null else LinearGradient(0f, 0f, it.paint.measureText(it.text.toString()), 0f,
+                intArrayOf(0xFFFF2D75.toInt(), 0xFFFF9800.toInt(), 0xFF00C853.toInt(), 0xFF2979FF.toInt()), null, Shader.TileMode.MIRROR)
+            it.invalidate()
+        }
         findViewById<TextView>(R.id.badge).setShadowLayer(18f, 0f, 0f, tint)
         findViewById<TextView>(R.id.time).setShadowLayer(14f, 0f, 0f, tint)
     }
 
     private fun settings() {
-        val items = arrayOf("Theme", "Accent colour", "Speed unit", "Max speed", "Clock style", "12h / 24h",
+        val items = arrayOf("Theme", "Accent colour", "Speed unit", "Clock style", "12h / 24h",
             "Badge text (blank hides)", "Android Auto app", "Enable media access", "Set as Home app", "Reset")
         AlertDialog.Builder(this).setTitle("Settings").setItems(items) { _, i ->
             when (i) {
                 0 -> choose("mode", listOf("Dark", "Light", "Auto"))
-                1 -> choose("accent", accents.keys.toList())
+                1 -> colorPicker("Accent colour", "hex") { put("hex", ""); choose("accent", accents.keys.toList()) }
                 2 -> choose("unit", listOf("km/h", "mph"))
-                3 -> choose("max", listOf("180", "200", "220"))
-                4 -> choose("clock", listOf("Both", "Digital", "Analog"))
-                5 -> choose("hours", listOf("12h", "24h"))
-                6 -> EditText(this).let { e ->
+                3 -> choose("clock", listOf("Both", "Digital", "Analog"))
+                4 -> choose("hours", listOf("12h", "24h"))
+                5 -> EditText(this).let { e ->
                     e.setText(prefs.getString("badge", "MARUTI SUZUKI · CIAZ"))
                     AlertDialog.Builder(this).setView(e).setPositiveButton("Save") { _, _ -> put("badge", e.text.toString()) }.show()
                 }
-                7 -> pick("auto")
-                8 -> system(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)
-                9 -> system(Settings.ACTION_HOME_SETTINGS)
-                else -> { prefs.edit().clear().apply(); deleteFile("logo"); apply() }
+                6 -> pick("auto")
+                7 -> system(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)
+                8 -> system(Settings.ACTION_HOME_SETTINGS)
+                else -> { prefs.edit().clear().apply(); deleteFile("logo"); tripService(); apply() }
             }
         }.setNeutralButton("Style & car tools") { _, _ -> extras() }.show()
     }
@@ -366,19 +450,26 @@ class MainActivity : Activity(), LocationListener {
     }
 
     private fun pick(k: String) {
-        val apps = packageManager.queryIntentActivities(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), 0)
-            .map { it.loadLabel(packageManager).toString() to it.activityInfo.packageName }.sortedBy { it.first.lowercase() }
+        val apps = launchers().sortedBy { it.first.lowercase() }
         AlertDialog.Builder(this).setTitle("Choose app")
             .setItems(apps.map { it.first }.toTypedArray()) { _, i -> put(k, apps[i].second) }.show()
     }
 
     private fun label(p: String) = try {
-        packageManager.getApplicationInfo(p, 0).loadLabel(packageManager).toString()
+        val c = ComponentName.unflattenFromString(p)
+        (if (c != null) packageManager.getActivityInfo(c, 0).loadLabel(packageManager)
+        else packageManager.getApplicationInfo(p, 0).loadLabel(packageManager)).toString()
+        .let { if (it.equals("Home", true)) "Equalizer" else it }
     } catch (e: PackageManager.NameNotFoundException) { "+" }
 
     private fun open(p: String) {
-        packageManager.getLaunchIntentForPackage(p)?.let { startActivity(it) }
-            ?: Toast.makeText(this, "App not found", Toast.LENGTH_SHORT).show()
+        try {
+            val c = ComponentName.unflattenFromString(p)
+            val i = if (c != null) Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+                .setComponent(c).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
+            else packageManager.getLaunchIntentForPackage(p)!!
+            startActivity(i)
+        } catch (e: Exception) { msg("App not found. Long-press to choose again") }
     }
 
     private fun system(action: String) {

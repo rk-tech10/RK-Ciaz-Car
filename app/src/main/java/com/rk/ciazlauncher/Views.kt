@@ -8,62 +8,58 @@ import java.util.Calendar
 import kotlin.math.*
 
 class SpeedometerView(c: Context, a: AttributeSet?) : View(c, a) {
-    var speed = 0f; var max = 220; var unit = "km/h"; var locked = false
+    private var shown = 0f
+    private var anim: android.animation.ValueAnimator? = null
+    var speed = 0f
+        set(v) {
+            if (v == field) return
+            field = v
+            anim?.cancel()
+            anim = android.animation.ValueAnimator.ofFloat(shown, v).apply {
+                duration = 900
+                addUpdateListener { shown = it.animatedValue as Float; invalidate() }
+                start()
+            }
+        }
+     var max = 220; var unit = "km/h"; var locked = false
     var gauge = 0; var numColor = 0
     var accent = Color.CYAN; var fg = Color.WHITE
     private val p = Paint(Paint.ANTI_ALIAS_FLAG)
-    private val box = RectF()
-    private val digits = Typeface.createFromAsset(c.assets, "fonts/orbitron.ttf")
+    private val digits = Typeface.createFromAsset(c.assets, "fonts/rajdhani.ttf")
 
     override fun onDraw(cv: Canvas) {
-        val x = width / 2f; val y = height / 2f; val r = min(x, y) * 0.82f
-        box.set(x - r, y - r, x + r, y + r)
-        val sweep = 270f * (speed / max).coerceIn(0f, 1f)
-        p.style = Paint.Style.STROKE; p.strokeCap = Paint.Cap.ROUND
-        p.strokeWidth = r * 0.08f; p.color = fg; p.alpha = 40
-        cv.drawArc(box, 135f, 270f, false, p)
-        p.alpha = 255
-        val ring = if (gauge == 0) accent else gauge
-        p.color = ring
-        for ((w, al) in listOf(0.14f to 25, 0.07f to 60, 0.015f to 255)) {
-            p.strokeWidth = r * w; p.alpha = al
-            cv.drawCircle(x, y, r * 1.08f, p)
+        val x = width / 2f
+        val kmh = if (unit == "mph") shown * 1.609f else shown
+        val num = if (numColor != 0) numColor else if (kmh < 60) Color.rgb(0, 255, 170)
+            else if (kmh < 100) Color.rgb(255, 196, 0) else Color.rgb(255, 40, 90)
+        val label = if (gauge != 0) gauge else accent
+        p.textAlign = Paint.Align.CENTER; p.typeface = digits; p.isFakeBoldText = true
+        p.textSize = 100f
+        val size = min(100f * width * 0.9f / p.measureText("000"), height * 0.72f)
+        p.textSize = size
+        val base = height / 2f + size * 0.28f
+        val text = "${shown.roundToInt()}"
+        p.color = num
+        p.style = Paint.Style.STROKE
+        for ((w, al) in listOf(0.09f to 30, 0.05f to 70)) {
+            p.strokeWidth = size * w; p.alpha = al
+            cv.drawText(text, x, base, p)
         }
-        if (gauge == 0) p.shader = SweepGradient(x, y, intArrayOf(Color.rgb(0, 230, 150), accent, Color.rgb(255, 190, 0),
-            Color.rgb(255, 40, 80)), floatArrayOf(0f, 0.25f, 0.5f, 0.75f)).apply {
-            setLocalMatrix(Matrix().apply { setRotate(130f, x, y) })
+        p.style = Paint.Style.FILL; p.alpha = 255
+        p.setShadowLayer(size * 0.12f, 0f, 0f, num)
+        cv.drawText(text, x, base, p)
+        p.clearShadowLayer()
+        if (fg == Color.BLACK) {
+            p.style = Paint.Style.STROKE; p.strokeWidth = 3f; p.color = fg
+            cv.drawText(text, x, base, p)
+            p.style = Paint.Style.FILL
         }
-        for ((w, al) in listOf(0.24f to 30, 0.17f to 70, 0.09f to 255)) {
-            p.strokeWidth = r * w; p.alpha = al
-            cv.drawArc(box, 135f, sweep, false, p)
-        }
-        p.shader = null
-        p.color = fg; p.alpha = 90; p.strokeWidth = 2f
-        for (i in 0..44) {
-            val q = Math.toRadians(135.0 + i * 270.0 / 44)
-            val c = cos(q).toFloat(); val n = sin(q).toFloat()
-            cv.drawLine(x + r * 0.84f * c, y + r * 0.84f * n, x + r * 0.89f * c, y + r * 0.89f * n, p)
-        }
-        p.color = accent; p.alpha = 255
-        val t = Math.toRadians(135.0 + sweep)
-        p.strokeWidth = r * 0.03f
-        cv.drawLine(x + (r * 0.55f) * cos(t).toFloat(), y + (r * 0.55f) * sin(t).toFloat(),
-            x + (r * 0.88f) * cos(t).toFloat(), y + (r * 0.88f) * sin(t).toFloat(), p)
-        p.style = Paint.Style.FILL; p.textAlign = Paint.Align.CENTER
-        p.color = fg; p.textSize = r * 0.08f
-        for (v in 0..max step 20) {
-            val q = Math.toRadians(135.0 + 270.0 * v / max)
-            cv.drawText("$v", x + r * 0.68f * cos(q).toFloat(), y + r * 0.68f * sin(q).toFloat(), p)
-        }
-        val kmh = if (unit == "mph") speed * 1.609f else speed
-        val num = if (numColor != 0) numColor else if (kmh < 60) Color.rgb(0, 230, 150)
-            else if (kmh < 100) Color.rgb(255, 190, 0) else Color.rgb(255, 40, 80)
-        p.color = num; p.typeface = digits; p.textSize = r * 0.34f; p.setShadowLayer(24f, 0f, 0f, num)
-        cv.drawText("${speed.roundToInt()}", x, y + r * 0.12f, p)
-        p.color = fg
-        p.clearShadowLayer(); p.typeface = null; p.textSize = r * 0.13f; cv.drawText(unit, x, y + r * 0.34f, p)
-        p.color = if (locked) Color.rgb(40, 200, 110) else Color.GRAY
-        cv.drawText(if (locked) "● GPS" else "○ GPS", x, y + r * 0.78f, p)
+        p.color = if (fg == Color.BLACK) fg else label
+        p.textSize = size * 0.2f
+        cv.drawText(unit.uppercase(), x, min(base + size * 0.27f, height * 0.9f), p)
+        p.color = if (locked) Color.rgb(40, 220, 120) else Color.GRAY
+        p.textSize = size * 0.13f
+        cv.drawText(if (locked) "● GPS" else "○ SEARCHING GPS", x, kotlin.math.max(height * 0.1f, p.textSize), p)
     }
 }
 
