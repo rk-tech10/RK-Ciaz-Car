@@ -11,4 +11,4 @@ jobs:
         with: { gradle-version: '8.2' }
       - run: gradle assembleDebug
       - uses: actions/upload-artifact@v4
-        with: { name: V12-apk, path: app/build/outputs/apk/debug/v12.apk }
+        with: { name: CiazLauncher-apk, path: app/build/outputs/apk/debug/app-debug.apk }
